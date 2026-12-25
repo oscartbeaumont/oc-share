@@ -1,0 +1,5 @@
+{
+  "extends": "../node_modules/@opencode/plugin/gui-experimental/tsconfig.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["*.ts", "../node_modules/@opencode/plugin/gui-experimental/opencode.d.ts"]
+}

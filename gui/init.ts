@@ -1,0 +1,255 @@
+import plugin from "@opencode/plugin"
+import ui from "@opencode/ui"
+
+type Access = { id: string; name: string; role: "owner" | "guest"; directory?: string; client?: string; expiresAt: number }
+type Request = {
+  id: string
+  name: string
+  directory: string
+  sessionID?: string
+  prompt: string
+  model: { providerID: string; id: string }
+}
+type Status = {
+  state: "off" | "connecting" | "online" | "error"
+  url?: string
+  error?: string
+  invites: Access[]
+  grants: Access[]
+  requests: Request[]
+}
+
+const POLL = 4000
+const HEADING = { on: "Sharing is on", connecting: "Connecting…", off: "Sharing is off", error: "Sharing stopped" }
+const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+
+function left(expiresAt: number) {
+  const minutes = Math.max(1, Math.round((expiresAt - Date.now()) / 60_000))
+  if (minutes < 120) return `${minutes}m left`
+  return minutes < 2880 ? `${Math.round(minutes / 60)}h left` : `${Math.round(minutes / 1440)}d left`
+}
+
+export default plugin.defineWindow((ctx) => {
+  const Server = ctx.GetService("Server")
+  const Dialog = ctx.GetService("Dialog")
+  const Toast = ctx.GetService("Toast")
+  const Notifications = ctx.GetService("Notifications")
+  const System = ctx.GetService("System")
+  const Composer = ctx.GetService("Composer")
+  const App = ctx.GetService("App")
+  const changed = ctx.CreateSignal()
+
+  let status: Status | undefined
+  let busy = ""
+  const seen = new Set<string>()
+
+  async function call<T>(method: string, input: object = {}): Promise<T> {
+    const response = await Server.RpcAsync("oc-share", method, input)
+    const body = response.json
+    if (!response.ok) throw new Error(body?.message ?? response.error ?? "oc-share isn't responding")
+    return (body && "output" in body ? body.output : body) as T
+  }
+
+  async function refresh() {
+    if (!Server.IsLive()) return
+    const next = await call<Status>("status").catch(() => undefined)
+    if (JSON.stringify(next) === JSON.stringify(status)) return
+    status = next
+    App.SetBadge(next?.requests.length ?? 0)
+    for (const request of next?.requests ?? []) {
+      if (seen.has(request.id)) continue
+      seen.add(request.id)
+      const title = `${request.name} wants to run a prompt`
+      Notifications.Notify({ id: request.id, title, body: request.prompt.slice(0, 120), sound: true, onClick: open })
+      if (!Dialog.IsOpen("main"))
+        Toast.Show({ title, description: basename(request.directory), duration: 10, actions: [{ label: "Review", run: open }] })
+    }
+    changed.Fire()
+  }
+
+  const open = () => {
+    Dialog.Open("main")
+    task.spawn(refresh)
+  }
+
+  function act(key: string, work: () => Promise<unknown>) {
+    if (busy) return
+    busy = key
+    changed.Fire()
+    task.spawn(async () => {
+      try {
+        await work()
+      } catch (error) {
+        Toast.Error("oc-share", error instanceof Error ? error.message : "That didn't work")
+      }
+      busy = ""
+      await refresh()
+      changed.Fire()
+    })
+  }
+
+  async function start() {
+    const confirmed = await Dialog.ConfirmAsync({
+      title: "Start sharing?",
+      body: "This gives OpenCode a public address. Only people and agents you invite can sign in. The first time takes about a minute.",
+      confirmLabel: "Start sharing",
+    })
+    if (confirmed) await call("start")
+    open()
+  }
+
+  async function invite(role: "owner" | "guest") {
+    const directory = Composer.Directory()
+    if (role === "guest" && !directory) throw new Error("Open the project you want to share first")
+    const name = await Dialog.PromptAsync(
+      role === "owner"
+        ? {
+            title: "Connect my own agent",
+            body: "It will have full control of OpenCode on this machine for 30 days.",
+            placeholder: "Claude on my laptop",
+            confirmLabel: "Create code",
+          }
+        : {
+            title: `Invite a guest to ${basename(directory)}`,
+            body: `You approve each prompt before it runs. The agent can then read and search ${directory}. Access lasts 24 hours.`,
+            placeholder: "Ada",
+            confirmLabel: "Create code",
+          },
+    )
+    if (name?.trim()) {
+      const result = await call<{ url: string; code: string }>("invite", { role, name, directory: directory || undefined })
+      System.CopyText(`MCP URL: ${result.url}\nOne-time code: ${result.code}`)
+      await Dialog.AlertAsync({
+        title: `Connect ${name}`,
+        body: `MCP URL: ${result.url}\n\nOne-time code: ${result.code}\n\nBoth are copied. Add the URL as a remote MCP server, then enter the code when it asks you to sign in. The code works once and expires in 10 minutes.`,
+        okLabel: "Done",
+      })
+    }
+    open()
+  }
+
+  function requestCard(view: View, request: Request) {
+    return ui.col({ key: request.id, w: "full", pad: 12, gap: 8, fill: "surface-1", radius: 8 }, [
+      ui.text(`${request.name} wants to run a prompt`, { weight: "semibold" }),
+      ui.text(
+        `${request.sessionID ? "Follow-up" : "New session"} in ${request.directory} with ${request.model.providerID}/${request.model.id}`,
+        { size: 12, color: "text-weak" },
+      ),
+      ui.text(request.prompt, { selectable: true }),
+      ui.text(
+        `The agent can read and search this project. Search can reveal .env files, and links can lead outside the project. ${request.name} will see its answer.`,
+        { size: 12, color: "text-weak" },
+      ),
+      ui.row({ gap: 8 }, [
+        ui.button({
+          key: `run-${request.id}`,
+          text: "Run once",
+          variant: "primary",
+          loading: busy === request.id,
+          disabled: Boolean(busy),
+          onPress: view.Handler(() => act(request.id, () => call("approve", { id: request.id }))),
+        }),
+        ui.button({
+          key: `dismiss-${request.id}`,
+          text: "Dismiss",
+          disabled: Boolean(busy),
+          onPress: view.Handler(() => act(`dismiss-${request.id}`, () => call("dismiss", { id: request.id }))),
+        }),
+      ]),
+    ])
+  }
+
+  function accessRow(view: View, item: Access, unused: boolean) {
+    const scope = item.role === "owner" ? "Full access" : `Guest in ${basename(item.directory ?? "")}`
+    const detail = [scope, unused ? "code not used yet" : item.client, left(item.expiresAt)].filter(Boolean).join(" · ")
+    return ui.row({ key: item.id, w: "full", gap: 12, align: "center" }, [
+      ui.col({ grow: 1, shrink: true, gap: 2 }, [ui.text(item.name), ui.text(detail, { size: 12, color: "text-weak" })]),
+      ui.button({
+        key: `revoke-${item.id}`,
+        text: unused ? "Cancel" : "Revoke",
+        label: `${unused ? "Cancel invite for" : "Revoke"} ${item.name}`,
+        size: "small",
+        disabled: Boolean(busy),
+        onPress: view.Handler(() => act(item.id, () => call("revoke", { id: item.id }))),
+      }),
+    ])
+  }
+
+  ctx.AddDialog({
+    id: "main",
+    title: "Share OpenCode",
+    size: "normal",
+    render: (view) =>
+      view.Memo("main", `${changed.Version()}`, () => {
+        const state = status?.state ?? "off"
+        const online = state === "online"
+        const url = online ? `${status!.url}/mcp` : ""
+        const access = [
+          ...(status?.grants ?? []).map((item) => accessRow(view, item, false)),
+          ...(status?.invites ?? []).map((item) => accessRow(view, item, true)),
+        ]
+        return ui.col({ w: "full", pad: 16, gap: 16 }, [
+          ui.row({ w: "full", gap: 12, align: "center" }, [
+            ui.col({ grow: 1, shrink: true, gap: 2 }, [
+              ui.text(HEADING[online ? "on" : (state as "connecting")], { weight: "semibold" }),
+              ui.text(url || status?.error || "Let your own agents and trusted guests prompt this OpenCode.", {
+                size: 12,
+                color: "text-weak",
+                selectable: true,
+              }),
+            ]),
+            online &&
+              ui.button({
+                key: "copy",
+                text: "Copy URL",
+                size: "small",
+                onPress: view.Handler(() => {
+                  System.CopyText(url)
+                  Toast.Success("MCP URL copied")
+                }),
+              }),
+            ui.button({
+              key: "toggle",
+              text: state === "off" ? "Start sharing" : "Stop sharing",
+              size: "small",
+              variant: state === "off" ? "primary" : "neutral",
+              loading: busy === "toggle",
+              disabled: Boolean(busy),
+              onPress: view.Handler(() => act("toggle", state === "off" ? start : () => call("stop"))),
+            }),
+          ]),
+          ...(status?.requests ?? []).map((request) => requestCard(view, request)),
+          online &&
+            ui.row({ gap: 8 }, [
+              ui.button({
+                key: "owner",
+                text: "Connect my own agent",
+                disabled: Boolean(busy),
+                onPress: view.Handler(() => act("invite", () => invite("owner"))),
+              }),
+              ui.button({
+                key: "guest",
+                text: "Invite a guest",
+                disabled: Boolean(busy),
+                onPress: view.Handler(() => act("invite", () => invite("guest"))),
+              }),
+            ]),
+          access.length > 0 && ui.col({ w: "full", gap: 10 }, [ui.text("Access", { weight: "semibold" }), ...access]),
+        ])
+      }),
+  })
+
+  ctx.AddTitlebarItem({
+    id: "open",
+    show: () => {
+      const waiting = status?.requests.length ?? 0
+      return { icon: "share", label: waiting ? `Share (${waiting})` : "Share", title: "Share OpenCode" }
+    },
+    run: open,
+  })
+  ctx.AddCommand({ id: "open", title: "Share OpenCode", slash: { name: "oc-share" }, run: open })
+
+  task.spawn(refresh)
+  const timer = setInterval(() => task.spawn(refresh), POLL)
+  return () => clearInterval(timer)
+})

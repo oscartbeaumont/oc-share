@@ -1,0 +1,8 @@
+#:schema ../node_modules/@opencode/plugin/gui-experimental/plugin.schema.json
+id = "oc-share"
+name = "oc-share"
+version = "0.1.0"
+contract = "1.22"
+entry = "init.ts"
+description = "Let your own agents and trusted guests prompt this OpenCode"
+capabilities = ["server-rpc"]
