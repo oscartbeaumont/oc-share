@@ -55,23 +55,40 @@ export default Plugin.define({
       if (choice === "dismiss") await share.dismiss({ id: request.id }, at())
     }
 
+    async function online() {
+      for (let attempt = 0; attempt < 120; attempt++) {
+        const status = (await share.status({}, at())) as Status
+        if (status.state === "online") return `${status.url}/mcp`
+        if (status.state !== "connecting") throw new Error(status.error ?? "Sharing stopped")
+        if (attempt === 0)
+          toast.show({
+            title: "oc-share",
+            message: "Getting a public address. The first time can take a minute.",
+            variant: "info",
+            duration: 10_000,
+          })
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      }
+      throw new Error("Still connecting. Run /oc-share to try again.")
+    }
+
     async function invite(role: Role) {
       const directory = location()?.directory
-      const name = await dialog.prompt({
-        title: role === "owner" ? "Name this agent" : `Invite a guest to ${basename(directory ?? "this project")}`,
-        placeholder: role === "owner" ? "Claude on my laptop" : "Ada",
-      })
-      if (!name) return
-      const result = await share.invite({ role, name, directory }, at())
+      const name =
+        role === "guest"
+          ? await dialog.prompt({ title: `Who are you inviting to ${basename(directory ?? "this project")}?`, placeholder: "Ada" })
+          : undefined
+      if (role === "guest" && !name?.trim()) return
+      const { code } = await share.invite({ role, name, directory }, at())
+      const url = await online()
       await dialog.alert({
-        title: `Connect ${name}`,
-        message: `MCP URL: ${result.url}\nOne-time code: ${result.code}\n\nThe code works once and expires in 10 minutes.${role === "owner" ? "\nIt gives full control of OpenCode on this machine." : ""}`,
+        title: `Connect ${name ?? "your agent"}`,
+        message: `MCP URL: ${url}\nOne-time code: ${code}\n\nThe code works once, within 10 minutes.${role === "owner" ? "\nIt gives full control of OpenCode on this machine for 30 days." : ""}`,
       })
     }
 
     async function menu() {
       const status = (await share.status({}, at())) as Status
-      const online = status.state === "online"
       const choice = await dialog.select({
         title: status.url ? `oc-share: ${status.url}/mcp` : `oc-share: ${status.error ?? status.state}`,
         options: [
@@ -81,8 +98,8 @@ export default Plugin.define({
             description: request.name,
             category: "Waiting for approval",
           })),
-          { title: "Connect my own agent", value: "owner", disabled: !online, category: "Invite" },
-          { title: "Invite a guest to this project", value: "guest", disabled: !online, category: "Invite" },
+          { title: "Connect my own agent", value: "owner", category: "Connect" },
+          { title: "Invite a guest to this project", value: "guest", category: "Connect" },
           ...status.grants.map((item) => ({
             title: `Revoke ${item.name}`,
             value: `revoke:${item.id}`,
@@ -95,9 +112,11 @@ export default Plugin.define({
             description: `${item.role}, ${left(item.expiresAt)}`,
             category: "Access",
           })),
-          status.state === "off"
-            ? { title: "Start sharing", value: "start", category: "Sharing" }
-            : { title: "Stop sharing", value: "stop", category: "Sharing" },
+          ...(status.state === "off"
+            ? status.grants.length > 0
+              ? [{ title: "Turn on", value: "start", category: "Sharing" }]
+              : []
+            : [{ title: "Stop sharing", value: "stop", category: "Sharing" }]),
         ],
       })
       if (!choice) return
@@ -107,14 +126,9 @@ export default Plugin.define({
       if (kind === "revoke") await share.revoke({ id }, at())
       if (kind === "stop") await share.stop({}, at())
       if (kind === "start") {
-        const confirmed = await dialog.confirm({
-          title: "Start sharing?",
-          message: "This gives OpenCode a public address. Only people and agents you invite can sign in.",
-          label: { confirm: "Start", cancel: "Cancel" },
-        })
-        if (!confirmed) return
         await share.start({}, at())
-        toast.show({ title: "oc-share", message: "Connecting. The first time takes about a minute.", variant: "info" })
+        await online()
+        toast.show({ title: "oc-share", message: "Sharing is on", variant: "success" })
       }
     }
 

@@ -9,6 +9,8 @@ export const INVITE_TTL = 10 * MINUTE
 export const GRANT_TTL: Record<Role, number> = { owner: 30 * DAY, guest: DAY }
 const MAX_PROMPT = 32_000
 const MAX_PENDING_PER_GRANT = 5
+// An owner invite needs no name: once used, it takes the connected app's.
+const OWNER_NAME = "My agent"
 const CODE_ALPHABET = "ABCDEFGHJKMNPQRSTVWXYZ23456789"
 
 // Applied after the agent's own rules, where the last match wins. `grep` and symlinks can still
@@ -34,8 +36,9 @@ export function createShare(store: Store, api: OpenCode, now = Date.now) {
   const { state } = store
 
   // A request caught mid-start by a crash may already have run, so it is never retried.
-  for (const request of state.requests) if (request.status === "starting") request.status = "failed"
-  store.save()
+  const interrupted = state.requests.filter((request) => request.status === "starting")
+  for (const request of interrupted) request.status = "failed"
+  if (interrupted.length > 0) store.save()
 
   const liveGrant = (id: string) => state.grants.find((grant) => grant.id === id && grant.expiresAt > now())
 
@@ -160,16 +163,17 @@ export function createShare(store: Store, api: OpenCode, now = Date.now) {
       }
     },
 
-    invite(input: { role: Role; name: string; directory?: string }): Omit<InviteResult, "url"> {
-      const name = input.name.trim().slice(0, 80)
-      if (!name) throw new ShareError("Give this invite a name.")
+    invite(input: { role: Role; name?: string; directory?: string }): InviteResult {
+      const name = input.name?.trim().slice(0, 80) || (input.role === "owner" ? OWNER_NAME : "")
+      if (!name) throw new ShareError("Give this guest a name.")
       if (input.role === "guest" && !(input.directory && isAbsolute(input.directory)))
         throw new ShareError("Open a project before inviting a guest.")
       const random = crypto.getRandomValues(new Uint32Array(12))
       const code = Array.from(random, (value) => CODE_ALPHABET[value % CODE_ALPHABET.length]).join("")
       const expiresAt = now() + INVITE_TTL
+      const id = token("inv", 12)
       state.invites.push({
-        id: token("inv", 12),
+        id,
         codeHash: hash(code),
         name,
         role: input.role,
@@ -178,7 +182,7 @@ export function createShare(store: Store, api: OpenCode, now = Date.now) {
       })
       store.save()
       store.log("invite.created", { name, role: input.role })
-      return { code: code.match(/.{4}/g)!.join("-"), expiresAt }
+      return { id, code: code.match(/.{4}/g)!.join("-"), expiresAt }
     },
 
     /** Spends a one-time code and returns the new grant. */
@@ -189,7 +193,7 @@ export function createShare(store: Store, api: OpenCode, now = Date.now) {
       state.invites = state.invites.filter((item) => item !== invite)
       const grant: Grant = {
         id: token("grant", 12),
-        name: invite.name,
+        name: invite.role === "owner" && invite.name === OWNER_NAME ? client.slice(0, 80) : invite.name,
         role: invite.role,
         directory: invite.directory,
         client: client.slice(0, 80),

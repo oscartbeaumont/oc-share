@@ -24,4 +24,4 @@ export type Status = {
   requests: RequestView[]
 }
 
-export type InviteResult = { code: string; url?: string; expiresAt: number }
+export type InviteResult = { id: string; code: string; expiresAt: number }

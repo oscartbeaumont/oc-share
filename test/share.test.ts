@@ -193,6 +193,12 @@ describe("sign-in", () => {
       expect(validRedirect(bad)).toBe(false)
   })
 
+  test("an unnamed owner takes the app's name, and guests need one", async () => {
+    await signIn("owner", "")
+    expect(share.view().grants[0]!.name).toBe("<b>Agent</b>")
+    expect(() => share.invite({ role: "guest", directory: "/work/app" })).toThrow()
+  })
+
   test("stores no usable credentials", async () => {
     const { code } = share.invite({ role: "owner", name: "Me" })
     const tokens = await signIn("owner")

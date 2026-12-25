@@ -21,7 +21,13 @@ type Status = {
 }
 
 const POLL = 4000
-const HEADING = { on: "Sharing is on", connecting: "Connecting…", off: "Sharing is off", error: "Sharing stopped" }
+const HEADING = { online: "Sharing is on", connecting: "Connecting…", off: "Share OpenCode", error: "Couldn't connect" }
+const DETAIL = {
+  online: "",
+  connecting: "Getting a public address. The first time can take a minute.",
+  off: "Choose who to connect. This gives OpenCode a public address that only they can sign in to.",
+  error: "The tunnel stopped.",
+}
 const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
 
 function left(expiresAt: number) {
@@ -42,6 +48,7 @@ export default plugin.defineWindow((ctx) => {
 
   let status: Status | undefined
   let busy = ""
+  let invited: { id: string; code: string; role: "owner" | "guest"; name: string } | undefined
   const seen = new Set<string>()
 
   async function call<T>(method: string, input: object = {}): Promise<T> {
@@ -55,6 +62,10 @@ export default plugin.defineWindow((ctx) => {
     if (!Server.IsLive()) return
     const next = await call<Status>("status").catch(() => undefined)
     if (JSON.stringify(next) === JSON.stringify(status)) return
+    if (invited && status?.invites.some((item) => item.id === invited!.id) && !next?.invites.some((item) => item.id === invited!.id)) {
+      if (next && next.grants.length > status.grants.length) Toast.Success("Connected", `${next.grants.at(-1)!.name} can now use this OpenCode`)
+      invited = undefined
+    }
     status = next
     App.SetBadge(next?.requests.length ?? 0)
     for (const request of next?.requests ?? []) {
@@ -89,44 +100,56 @@ export default plugin.defineWindow((ctx) => {
     })
   }
 
-  async function start() {
-    const confirmed = await Dialog.ConfirmAsync({
-      title: "Start sharing?",
-      body: "This gives OpenCode a public address. Only people and agents you invite can sign in. The first time takes about a minute.",
-      confirmLabel: "Start sharing",
-    })
-    if (confirmed) await call("start")
-    open()
-  }
-
   async function invite(role: "owner" | "guest") {
     const directory = Composer.Directory()
-    if (role === "guest" && !directory) throw new Error("Open the project you want to share first")
-    const name = await Dialog.PromptAsync(
-      role === "owner"
-        ? {
-            title: "Connect my own agent",
-            body: "It will have full control of OpenCode on this machine for 30 days.",
-            placeholder: "Claude on my laptop",
-            confirmLabel: "Create code",
-          }
-        : {
-            title: `Invite a guest to ${basename(directory)}`,
-            body: `You approve each prompt before it runs. The agent can then read and search ${directory}. Access lasts 24 hours.`,
-            placeholder: "Ada",
-            confirmLabel: "Create code",
-          },
-    )
-    if (name?.trim()) {
-      const result = await call<{ url: string; code: string }>("invite", { role, name, directory: directory || undefined })
-      System.CopyText(`MCP URL: ${result.url}\nOne-time code: ${result.code}`)
-      await Dialog.AlertAsync({
-        title: `Connect ${name}`,
-        body: `MCP URL: ${result.url}\n\nOne-time code: ${result.code}\n\nBoth are copied. Add the URL as a remote MCP server, then enter the code when it asks you to sign in. The code works once and expires in 10 minutes.`,
-        okLabel: "Done",
+    let name = "your agent"
+    if (role === "guest") {
+      if (!directory) throw new Error("Open the project you want to share first")
+      const answer = await Dialog.PromptAsync({
+        title: `Who are you inviting to ${basename(directory)}?`,
+        body: "You approve each prompt they send. Their agent can read this project, and access lasts 24 hours.",
+        placeholder: "Ada",
+        confirmLabel: "Create invite",
       })
+      open()
+      if (!answer?.trim()) return
+      name = answer.trim()
     }
-    open()
+    const result = await call<{ id: string; code: string }>("invite", {
+      role,
+      name: role === "guest" ? name : undefined,
+      directory: directory || undefined,
+    })
+    invited = { ...result, role, name }
+  }
+
+  function inviteCard(view: View, url: string) {
+    const { code, role, name } = invited!
+    return ui.col({ key: "invite", w: "full", pad: 12, gap: 8, border: "border-weak", borderWidth: 1, radius: 8 }, [
+      ui.text(`Connect ${name}`, { weight: "semibold", wrap: true }),
+      ui.text(url ? `Add ${url} as a remote MCP server, then sign in with this code:` : "Your sign-in code:", {
+        size: 12,
+        color: "text-weak",
+        wrap: true,
+      }),
+      ui.text(code, { size: 18, mono: true, selectable: true }),
+      ui.text(
+        `Works once, within 10 minutes. ${role === "owner" ? "Gives full control of OpenCode on this machine for 30 days." : `Only send it to ${name}.`}`,
+        { size: 12, color: "text-weak", wrap: true },
+      ),
+      ui.row({ gap: 8 }, [
+        ui.button({
+          key: "copy-invite",
+          text: url ? "Copy URL and code" : "Getting the URL…",
+          variant: "primary",
+          loading: !url,
+          onPress: view.Handler(() => {
+            System.CopyText(`MCP URL: ${url}\nOne-time code: ${code}`)
+            Toast.Success("Copied")
+          }),
+        }),
+      ]),
+    ])
   }
 
   function requestCard(view: View, request: Request) {
@@ -192,8 +215,8 @@ export default plugin.defineWindow((ctx) => {
         return ui.col({ w: "full", pad: 16, gap: 16 }, [
           ui.row({ w: "full", gap: 12, align: "center" }, [
             ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
-              ui.text(HEADING[online ? "on" : (state as "connecting")], { weight: "semibold" }),
-              ui.text(url || status?.error || "Let your own agents and trusted guests prompt this OpenCode.", {
+              ui.text(HEADING[state], { weight: "semibold" }),
+              ui.text(url || status?.error || DETAIL[state], {
                 size: 12,
                 color: "text-weak",
                 selectable: true,
@@ -210,32 +233,43 @@ export default plugin.defineWindow((ctx) => {
                   Toast.Success("MCP URL copied")
                 }),
               }),
-            ui.button({
-              key: "toggle",
-              text: state === "off" ? "Start sharing" : "Stop sharing",
-              size: "small",
-              variant: state === "off" ? "primary" : "neutral",
-              loading: busy === "toggle",
-              disabled: Boolean(busy),
-              onPress: view.Handler(() => act("toggle", state === "off" ? start : () => call("stop"))),
-            }),
+            state === "error" || (state === "off" && access.length > 0)
+              ? ui.button({
+                  key: "start",
+                  text: state === "error" ? "Try again" : "Turn on",
+                  size: "small",
+                  loading: busy === "start",
+                  disabled: Boolean(busy),
+                  onPress: view.Handler(() => act("start", () => call("start"))),
+                })
+              : state !== "off" &&
+                ui.button({
+                  key: "stop",
+                  text: "Stop sharing",
+                  size: "small",
+                  loading: busy === "stop",
+                  disabled: Boolean(busy),
+                  onPress: view.Handler(() => act("stop", () => call("stop"))),
+                }),
           ]),
           ...(status?.requests ?? []).map((request) => requestCard(view, request)),
-          online &&
-            ui.row({ gap: 8 }, [
-              ui.button({
-                key: "owner",
-                text: "Connect my own agent",
-                disabled: Boolean(busy),
-                onPress: view.Handler(() => act("invite", () => invite("owner"))),
-              }),
-              ui.button({
-                key: "guest",
-                text: "Invite a guest",
-                disabled: Boolean(busy),
-                onPress: view.Handler(() => act("invite", () => invite("guest"))),
-              }),
-            ]),
+          invited && inviteCard(view, url),
+          ui.row({ gap: 8 }, [
+            ui.button({
+              key: "owner",
+              text: "Connect my own agent",
+              loading: busy === "owner",
+              disabled: Boolean(busy),
+              onPress: view.Handler(() => act("owner", () => invite("owner"))),
+            }),
+            ui.button({
+              key: "guest",
+              text: "Invite a guest",
+              loading: busy === "guest",
+              disabled: Boolean(busy),
+              onPress: view.Handler(() => act("guest", () => invite("guest"))),
+            }),
+          ]),
           access.length > 0 && ui.col({ w: "full", gap: 10 }, [ui.text("Access", { weight: "semibold" }), ...access]),
         ])
       }),

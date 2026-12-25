@@ -57,10 +57,7 @@ const status = (): Status => ({ ...connection, ...share.view() })
 
 const commands: Record<string, (input: any) => unknown> = {
   status,
-  invite: (input: { role: Role; name: string; directory?: string }) => {
-    if (connection.state !== "online") throw new ShareError("Sharing isn't online yet.")
-    return { ...share.invite(input), url: `${connection.url}/mcp` }
-  },
+  invite: (input: { role: Role; name?: string; directory?: string }) => share.invite(input),
   approve: ({ id }) => share.approve(id),
   dismiss: ({ id }) => share.dismiss(id),
   revoke: ({ id }) => share.revoke(id),

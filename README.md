@@ -29,9 +29,10 @@ OpenCode Desktop asks you to enable the plugin the first time.
 ## Use
 
 1. Open **Share** at the top of a session in Desktop, or run `/oc-share` in Desktop or the terminal.
-2. Choose **Start sharing**. The first time takes about a minute while OpenTunnel issues a certificate.
-3. Choose **Connect my own agent**, or open a project and choose **Invite a guest**.
-4. Send the MCP URL and one-time code. The code works once and expires in 10 minutes.
+2. Choose **Connect my own agent** or **Invite a guest**. Guests can use the project you have open. Sharing turns on by itself, and the first time can take a minute.
+3. Send the MCP URL and one-time code. The code works once and expires in 10 minutes.
+
+**Stop sharing** takes the address offline but keeps existing access for next time. Use **Revoke** to end someone's access.
 
 The other side adds the URL as a remote MCP server and enters the code when asked to sign in. In OpenCode:
 

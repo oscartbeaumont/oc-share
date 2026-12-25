@@ -2,6 +2,7 @@ import { spawn } from "node:child_process"
 import { closeSync, mkdirSync, openSync, readFileSync } from "node:fs"
 import { fileURLToPath } from "node:url"
 import { daemonFile, daemonLog, shareDir, VERSION, type DaemonInfo } from "./paths.ts"
+import type { Status } from "./types.ts"
 
 export class ControlError extends Error {}
 
@@ -37,8 +38,9 @@ export async function control<T>(command: string, input: unknown = {}): Promise<
 }
 
 export async function startDaemon() {
-  if (await control("status")) {
-    if (info()?.version === VERSION) return
+  const running = await control<Status>("status")
+  if (running) {
+    if (info()?.version === VERSION && running.state !== "error") return
     await control("restart")
     await until(async () => !(await control("status")))
   }

@@ -3,7 +3,7 @@ import { join } from "node:path"
 
 const stateHome = process.env.XDG_STATE_HOME || join(homedir(), ".local", "state")
 
-export const VERSION = "0.1.0"
+export const VERSION = "0.2.0"
 export const shareDir = process.env.OC_SHARE_HOME || join(stateHome, "oc-share")
 export const stateFile = join(shareDir, "state.json")
 export const daemonFile = join(shareDir, "daemon.json")
