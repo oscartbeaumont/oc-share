@@ -73,12 +73,3 @@ Files are in `~/.local/state/oc-share`:
 | `state.json` | Access, waiting prompts and hashed tokens |
 | `activity.jsonl` | Sign-ins, approvals and revocations, without prompt text |
 | `daemon.log` | Errors |
-
-## Develop
-
-```sh
-bun test
-bun run typecheck
-```
-
-Set `OC_SHARE_LOCAL=1` in OpenCode's environment to use `http://localhost` instead of a tunnel, and `OC_SHARE_HOME` to keep state somewhere else.
