@@ -241,13 +241,22 @@ export default plugin.defineWindow((ctx) => {
       }),
   })
 
-  ctx.AddTitlebarItem({
+  ctx.AddSlot({
     id: "open",
-    show: () => {
-      const waiting = status?.requests.length ?? 0
-      return { icon: "share", label: waiting ? `Share (${waiting})` : "Share", title: "Share OpenCode" }
-    },
-    run: open,
+    at: "session.header",
+    render: (view) =>
+      view.Memo("open", `${changed.Version()}`, () => {
+        const waiting = status?.requests.length ?? 0
+        return ui.button({
+          key: "open",
+          icon: "share",
+          text: waiting ? `Share (${waiting})` : "Share",
+          label: waiting ? `Share OpenCode, ${waiting} waiting for approval` : "Share OpenCode",
+          variant: "ghost",
+          size: "small",
+          onPress: view.Handler(open),
+        })
+      }),
   })
   ctx.AddCommand({ id: "open", title: "Share OpenCode", slash: { name: "oc-share" }, run: open })
 
