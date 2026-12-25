@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin/tui"
 import { basename } from "node:path"
+import { pages, visible } from "../gui/visible.ts"
 import { ShareRpc } from "./rpc.ts"
 import type { RequestView, Role, Status } from "./types.ts"
 
@@ -29,25 +30,24 @@ export default Plugin.define({
     }
 
     async function review(request: RequestView) {
+      const screens = pages(
+        `${visible(request.prompt)}\n\nThe agent can read and search this project. Search can reveal .env files, and links can lead outside the project. ${request.name} will see its answer.`,
+        50,
+        12,
+      )
+      for (const [index, message] of screens.entries()) {
+        const page = screens.length > 1 ? ` (${index + 1} of ${screens.length})` : ""
+        await dialog.alert({ title: `${request.name}'s prompt${page}`, message })
+      }
       const choice = await dialog.select({
-        title: `${request.name} wants to run a prompt`,
+        title: `Run ${request.name}'s prompt in ${basename(request.directory)}?`,
         options: [
-          { title: "Read the full prompt", value: "read", description: `${request.prompt.length} characters` },
-          {
-            title: "Run once",
-            value: "run",
-            description: `${basename(request.directory)}, ${request.model.providerID}/${request.model.id}`,
-          },
           { title: "Dismiss", value: "dismiss", description: "Discard it" },
+          { title: "Run once", value: "run", description: `${request.model.providerID}/${request.model.id}` },
+          { title: "Read it again", value: "read" },
         ],
       })
-      if (choice === "read") {
-        await dialog.alert({
-          title: `${request.name} in ${request.directory}`,
-          message: `${request.prompt}\n\nThe agent can read and search this project, including .env files found by search. ${request.name} will see its answer.`,
-        })
-        return review(request)
-      }
+      if (choice === "read") return review(request)
       if (choice === "run") {
         await share.approve({ id: request.id }, at())
         toast.show({ title: "oc-share", message: `Running ${request.name}'s prompt`, variant: "success" })
@@ -76,15 +76,21 @@ export default Plugin.define({
         title: status.url ? `oc-share: ${status.url}/mcp` : `oc-share: ${status.error ?? status.state}`,
         options: [
           ...status.requests.map((request) => ({
-            title: request.prompt.replace(/\s+/g, " ").slice(0, 60),
+            title: visible(request.prompt).replace(/\s+/g, " ").slice(0, 60),
             value: `request:${request.id}`,
             description: request.name,
             category: "Waiting for approval",
           })),
           { title: "Connect my own agent", value: "owner", disabled: !online, category: "Invite" },
           { title: "Invite a guest to this project", value: "guest", disabled: !online, category: "Invite" },
-          ...[...status.grants, ...status.invites].map((item) => ({
+          ...status.grants.map((item) => ({
             title: `Revoke ${item.name}`,
+            value: `revoke:${item.id}`,
+            description: `${item.role}, ${left(item.expiresAt)}`,
+            category: "Access",
+          })),
+          ...status.invites.map((item) => ({
+            title: `Cancel invite for ${item.name}`,
             value: `revoke:${item.id}`,
             description: `${item.role}, ${left(item.expiresAt)}`,
             category: "Access",

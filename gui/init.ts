@@ -1,5 +1,6 @@
 import plugin from "@opencode/plugin"
 import ui from "@opencode/ui"
+import { visible } from "./visible"
 
 type Access = { id: string; name: string; role: "owner" | "guest"; directory?: string; client?: string; expiresAt: number }
 type Request = {
@@ -129,16 +130,16 @@ export default plugin.defineWindow((ctx) => {
   }
 
   function requestCard(view: View, request: Request) {
-    return ui.col({ key: request.id, w: "full", pad: 12, gap: 8, fill: "surface-1", radius: 8 }, [
-      ui.text(`${request.name} wants to run a prompt`, { weight: "semibold" }),
+    return ui.col({ key: request.id, w: "full", pad: 12, gap: 8, border: "border-weak", borderWidth: 1, radius: 8 }, [
+      ui.text(`${request.name} wants to run a prompt`, { weight: "semibold", wrap: true }),
       ui.text(
         `${request.sessionID ? "Follow-up" : "New session"} in ${request.directory} with ${request.model.providerID}/${request.model.id}`,
-        { size: 12, color: "text-weak" },
+        { size: 12, color: "text-weak", wrap: true },
       ),
-      ui.text(request.prompt, { selectable: true }),
+      ui.text(visible(request.prompt), { selectable: true, wrap: true }),
       ui.text(
         `The agent can read and search this project. Search can reveal .env files, and links can lead outside the project. ${request.name} will see its answer.`,
-        { size: 12, color: "text-weak" },
+        { size: 12, color: "text-weak", wrap: true },
       ),
       ui.row({ gap: 8 }, [
         ui.button({
@@ -163,7 +164,7 @@ export default plugin.defineWindow((ctx) => {
     const scope = item.role === "owner" ? "Full access" : `Guest in ${basename(item.directory ?? "")}`
     const detail = [scope, unused ? "code not used yet" : item.client, left(item.expiresAt)].filter(Boolean).join(" · ")
     return ui.row({ key: item.id, w: "full", gap: 12, align: "center" }, [
-      ui.col({ grow: 1, shrink: true, gap: 2 }, [ui.text(item.name), ui.text(detail, { size: 12, color: "text-weak" })]),
+      ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [ui.text(item.name, { wrap: true }), ui.text(detail, { size: 12, color: "text-weak", wrap: true })]),
       ui.button({
         key: `revoke-${item.id}`,
         text: unused ? "Cancel" : "Revoke",
@@ -190,12 +191,13 @@ export default plugin.defineWindow((ctx) => {
         ]
         return ui.col({ w: "full", pad: 16, gap: 16 }, [
           ui.row({ w: "full", gap: 12, align: "center" }, [
-            ui.col({ grow: 1, shrink: true, gap: 2 }, [
+            ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
               ui.text(HEADING[online ? "on" : (state as "connecting")], { weight: "semibold" }),
               ui.text(url || status?.error || "Let your own agents and trusted guests prompt this OpenCode.", {
                 size: 12,
                 color: "text-weak",
                 selectable: true,
+                wrap: true,
               }),
             ]),
             online &&
