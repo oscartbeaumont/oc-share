@@ -109,7 +109,11 @@ export const opencode: OpenCode = {
     return permissions.length + forms.length > 0
   },
   defaultModel: async (directory) => {
-    const model = await call<Model | null>("GET", "/api/model/default", { "location[directory]": directory })
-    return model ? { providerID: model.providerID, id: model.id } : undefined
+    // OpenCode reports no model while it reloads a project it had unloaded.
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const model = await call<Model | null>("GET", "/api/model/default", { "location[directory]": directory })
+      if (model) return { providerID: model.providerID, id: model.id }
+      await Bun.sleep(500)
+    }
   },
 }
